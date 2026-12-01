@@ -29,6 +29,14 @@
 | 微软域名 | `sites.pgr` | `microsoft` |
 | 苹果域名 | `sites.pgr` | `apple` |
 | 腾讯域名 | `sites.pgr` | `tencent` |
+| WhatsApp 域名 | `sites.pgr` | `whatsapp` |
+| OpenAI 域名 | `sites.pgr` | `openai` |
+| Instagram（Ins）域名 | `sites.pgr` | `instagram` |
+| Google／YouTube 域名 | `sites.pgr` | `google`／`youtube` |
+| Telegram 域名 | `sites.pgr` | `telegram` |
+| Netflix／Spotify 域名 | `sites.pgr` | `netflix`／`spotify` |
+| GitHub／Discord 域名 | `sites.pgr` | `github`／`discord` |
+| TikTok／X（Twitter）域名 | `sites.pgr` | `tiktok`／`twitter` |
 | 中国相关域名 | `sites.pgr` | `cn` |
 | 中国网段 | `ip.pgr` | `cn` |
 | 美国网段 | `ip.pgr` | `us` |
@@ -61,6 +69,8 @@ assert!(rules.matches("www.apple.com"));
 将文件换为 `ip.pgr`、分类换为 `us`，即可加载美国 IPv4／IPv6 网段。同名服务在两个包内分别表示域名与已收录的 IP 网段。国家／地区分类不等于服务分类：`sites.pgr/cn` 也不表示所有 `.cn` 域名或所有位于中国的服务。
 
 服务 IP 别名当前仅覆盖表中对应的 ASN，并不包含该企业使用的全部 ASN、共享 CDN、云资源或租用地址。全球网段库也不能保证覆盖所有地址或准确反映用户所在地。域名与 IP 数据按上游信息持续更新，不承诺“全世界所有域名”或“完美分类”。
+
+两个包的服务分类数量不同。域名包包含 `whatsapp`、`openai`、`instagram`，并不意味着 IP 包也已有这些同名分类；当前 IP 服务别名只有 `apple`、`microsoft`、`tencent`。共享 CDN 网段不会仅凭服务域名解析结果归入某个服务，以免误匹配其他网站。
 
 ## 每日更新
 
