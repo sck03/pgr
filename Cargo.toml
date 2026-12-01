@@ -1,0 +1,33 @@
+[package]
+name = "passgo-rules"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Deterministic PassGo domain and IP category data compiler"
+repository = "https://github.com/sck03/pgr"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+sha2 = "0.10"
+hex = "0.4"
+ipnet = { version = "2", features = ["serde"] }
+thiserror = "2"
+regex = "1"
+flate2 = "1"
+tar = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"
+[lints.clippy]
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

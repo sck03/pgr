@@ -1,0 +1,108 @@
+name: Build PassGo rule packages
+
+on:
+  schedule:
+    # 02:23 UTC = 10:23 Asia/Shanghai. GitHub may delay scheduled jobs.
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'LICENSE', 'licenses/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the declared Rust toolchain
+        run: rustup show active-toolchain
+      - name: Validate compiler and source guards
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Fetch approved source revisions and verify licenses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch.py --out .cache/upstream
+      - name: Compile both packages and verify reproducibility
+        run: |
+          cargo run --locked --release --bin pgr-build -- .cache/upstream .cache/upstream/sources.lock.json dist
+          cargo run --locked --release --bin pgr-build -- .cache/upstream .cache/upstream/sources.lock.json .cache/rebuild
+          cmp dist/sites.pgr .cache/rebuild/sites.pgr
+          cmp dist/ip.pgr .cache/rebuild/ip.pgr
+          python3 scripts/verify.py dist
+          cp -r licenses dist/licenses
+          cp LICENSE dist/COMPILER-LICENSE
+          cp THIRD-PARTY-NOTICES.md dist/
+          tar -czf dist/LICENSES.tar.gz -C dist licenses COMPILER-LICENSE THIRD-PARTY-NOTICES.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pgr-packages
+          path: |
+            dist/sites.pgr
+            dist/ip.pgr
+            dist/manifest.json
+            dist/SHA256SUMS
+            dist/sources.lock.json
+            dist/LICENSES.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pgr-packages
+          path: dist
+      - name: Verify against the previous release, then publish complete pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_COMMIT: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/previous
+          releases=$(gh api "repos/${GH_REPO}/releases?per_page=100")
+          previous=$(printf '%s' "$releases" | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
+          if [ -n "$previous" ]; then
+            gh release download "$previous" --pattern manifest.json --dir .cache/previous
+            python3 scripts/verify.py dist --previous .cache/previous/manifest.json
+          else
+            python3 scripts/verify.py dist
+          fi
+          tag="data-$(date -u +%Y%m%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          {
+            printf 'PassGo 原生规则数据包。两个文件名始终为 `sites.pgr` 与 `ip.pgr`。\n\n'
+            printf '分类引用、许可证及使用限制见 README。请将两个包作为同一版本下载并校验 SHA256SUMS。\n\n'
+            printf 'Compiler commit: `%s`\n\n' "$BUILD_COMMIT"
+            printf '```text\n'
+            cat dist/SHA256SUMS
+            printf '```\n'
+          } > .cache/release-notes.md
+          # Keep the existing latest release visible until every asset is uploaded.
+          gh release create "$tag" --target "$BUILD_COMMIT" --draft --title "PassGo rule data $(date -u +%F)" --notes-file .cache/release-notes.md
+          gh release upload "$tag" dist/sites.pgr dist/ip.pgr dist/manifest.json dist/SHA256SUMS dist/sources.lock.json dist/LICENSES.tar.gz
+          gh release edit "$tag" --draft=false --latest
