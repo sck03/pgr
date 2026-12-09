@@ -216,7 +216,18 @@ pub fn countries(files: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<String, G
         {
             continue;
         }
+        if parts[1].len() != 2 || !parts[1].bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err(Error::Invalid("invalid country source name"));
+        }
         let doc = import(bytes, Format::Cidr)?;
+        let ipv4 = parts[2] == "ipv4-aggregated.txt";
+        if doc
+            .cidrs
+            .iter()
+            .any(|net| matches!(net, IpNet::V4(_)) != ipv4)
+        {
+            return Err(Error::Invalid("country source address family mismatch"));
+        }
         groups
             .entry(parts[1].into())
             .or_default()

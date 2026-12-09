@@ -101,3 +101,20 @@ fn imports_include_attributes_affiliations_and_dual_stack_asn() {
     assert!(set.matches("2001:db8::1"));
     assert!(upstream::asn(json, 8075).is_err());
 }
+
+#[test]
+fn country_sources_reject_mislabeled_families_and_invalid_identifiers() {
+    for (path, data) in [
+        ("country/cn/ipv4-aggregated.txt", "2001:db8::/32"),
+        ("country/cn/ipv6-aggregated.txt", "192.0.2.0/24"),
+        ("country/apple/ipv4-aggregated.txt", "192.0.2.0/24"),
+    ] {
+        let error = upstream::countries(&BTreeMap::from([(path.into(), data.as_bytes().to_vec())]))
+            .err()
+            .expect("invalid source");
+        assert!(
+            !error.to_string().contains("incomplete country"),
+            "must reject the source before coverage checks"
+        );
+    }
+}

@@ -39,10 +39,14 @@ jobs:
         run: python3 scripts/fetch.py --out .cache/upstream
       - name: Compile both packages and verify reproducibility
         run: |
-          cargo run --locked --release --bin pgr-build -- .cache/upstream .cache/upstream/sources.lock.json dist
-          cargo run --locked --release --bin pgr-build -- .cache/upstream .cache/upstream/sources.lock.json .cache/rebuild
+          cargo build --locked --release --bins
+          target/release/pgr-build .cache/upstream .cache/upstream/sources.lock.json dist
+          target/release/pgr-build .cache/upstream .cache/upstream/sources.lock.json .cache/rebuild
           cmp dist/sites.pgr .cache/rebuild/sites.pgr
           cmp dist/ip.pgr .cache/rebuild/ip.pgr
+          cmp dist/manifest.json .cache/rebuild/manifest.json
+          cmp dist/verification.json .cache/rebuild/verification.json
+          cmp dist/SHA256SUMS .cache/rebuild/SHA256SUMS
           python3 scripts/verify.py dist
           cp -r licenses dist/licenses
           cp LICENSE dist/COMPILER-LICENSE
@@ -55,6 +59,7 @@ jobs:
             dist/sites.pgr
             dist/ip.pgr
             dist/manifest.json
+            dist/verification.json
             dist/SHA256SUMS
             dist/sources.lock.json
             dist/LICENSES.tar.gz
@@ -76,6 +81,8 @@ jobs:
         with:
           name: pgr-packages
           path: dist
+      - name: Build the bounded release inspector
+        run: cargo build --locked --release --bin pgr-inspect
       - name: Verify against the previous release, then publish complete pair
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,11 +92,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .cache/previous
-          releases=$(gh api "repos/${GH_REPO}/releases?per_page=100")
-          previous=$(printf '%s' "$releases" | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
+          releases=$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100")
+          previous=$(printf '%s' "$releases" | jq -r '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last | .tag_name // empty')
           if [ -n "$previous" ]; then
-            gh release download "$previous" --pattern manifest.json --dir .cache/previous
-            python3 scripts/verify.py dist --previous .cache/previous/manifest.json
+            gh release download "$previous" --pattern manifest.json --pattern sites.pgr --pattern ip.pgr --pattern SHA256SUMS --pattern sources.lock.json --dir .cache/previous
+            if jq -e '.verification != null' .cache/previous/manifest.json > /dev/null; then
+              gh release download "$previous" --pattern verification.json --dir .cache/previous
+            fi
+            python3 scripts/verify.py dist --previous .cache/previous
           else
             python3 scripts/verify.py dist
           fi
@@ -104,5 +114,5 @@ jobs:
           } > .cache/release-notes.md
           # Keep the existing latest release visible until every asset is uploaded.
           gh release create "$tag" --target "$BUILD_COMMIT" --draft --title "PassGo rule data $(date -u +%F)" --notes-file .cache/release-notes.md
-          gh release upload "$tag" dist/sites.pgr dist/ip.pgr dist/manifest.json dist/SHA256SUMS dist/sources.lock.json dist/LICENSES.tar.gz
+          gh release upload "$tag" dist/sites.pgr dist/ip.pgr dist/manifest.json dist/verification.json dist/SHA256SUMS dist/sources.lock.json dist/LICENSES.tar.gz
           gh release edit "$tag" --draft=false --latest

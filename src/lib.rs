@@ -2,6 +2,7 @@
 pub mod catalog;
 mod codec;
 mod import;
+pub mod release;
 pub mod upstream;
 pub use import::{Format, import};
 use ipnet::IpNet;

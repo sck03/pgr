@@ -1,9 +1,9 @@
 use passgo_rules::{
-    Document, Format, Metadata, Origin, RuleSet,
-    catalog::{self, Catalog, Group, Kind},
-    import, upstream,
+    Document, Format, Metadata, Origin,
+    catalog::{self, Group, Kind},
+    import, release, upstream,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -139,28 +139,19 @@ fn main() -> Result<()> {
     let mut packages = BTreeMap::new();
     let mut checksums = String::new();
     for (name, bytes) in [("sites.pgr", sites), ("ip.pgr", ip)] {
-        let book = Catalog::decode(bytes.clone())?;
-        let mut counts = BTreeMap::new();
-        for category in book.names() {
-            let doc = book.document(category)?;
-            counts.insert(category.to_string(), doc.len());
-            // Validate all categories, including regexes and IPv4/IPv6 ranges.
-            RuleSet::from_document(doc)?;
-        }
-        let hash = hex::encode(Sha256::digest(&bytes));
-        checksums.push_str(&format!("{hash}  {name}\n"));
-        packages.insert(name,json!({"sha256":hash,"bytes":bytes.len(),"categories":counts.len(),"entries_by_category":counts,"sources":book.metadata().sources}));
+        let info = release::inspect(bytes.clone())?;
+        checksums.push_str(&format!("{}  {name}\n", info.sha256));
         std::fs::write(out.join(name), &bytes)?;
         println!(
             "{name}: {} categories, {} bytes",
-            book.names().count(),
+            info.categories,
             bytes.len()
         );
+        packages.insert(name, info);
     }
-    std::fs::write(
-        out.join("manifest.json"),
-        serde_json::to_vec_pretty(&json!({"schema":1,"format":"PGC1/PGR1","packages":packages}))?,
-    )?;
+    let (manifest, verification) = release::metadata(&packages)?;
+    std::fs::write(out.join("manifest.json"), manifest)?;
+    std::fs::write(out.join("verification.json"), verification)?;
     std::fs::write(out.join("SHA256SUMS"), checksums)?;
     std::fs::copy(lock_path, out.join("sources.lock.json"))?;
     Ok(())
