@@ -103,6 +103,48 @@ fn imports_include_attributes_affiliations_and_dual_stack_asn() {
 }
 
 #[test]
+fn adaway_hosts_are_exact_safe_and_joined_into_compat_category() {
+    let source = b"# AdAway default blocklist\n127.0.0.1 localhost\n::1 localhost\n0.0.0.0 Ads.Example.com\n127.0.0.1 tracker.example.net\n";
+    let ads = upstream::adaway_hosts(source).expect("hosts import");
+    assert_eq!(ads.domains, ["ads.example.com", "tracker.example.net"]);
+    assert!(ads.suffixes.is_empty());
+
+    let files = BTreeMap::from([(
+        "data/category-ads-all".into(),
+        b"domain:community.example.org\n".to_vec(),
+    )]);
+    let bytes = upstream::sites_with_ads(&files, Document::default(), ads, Metadata::default())
+        .expect("combined ad catalog");
+    let book = Catalog::decode(bytes).expect("decode");
+    let dedicated = RuleSet::from_document(book.document("ads-adaway").expect("AdAway category"))
+        .expect("AdAway index");
+    let all = RuleSet::from_document(
+        book.document("category-ads-all")
+            .expect("combined category"),
+    )
+    .expect("combined index");
+    assert!(dedicated.matches("ads.example.com"));
+    assert!(!dedicated.matches("sub.ads.example.com"));
+    assert!(all.matches("ads.example.com"));
+    assert!(all.matches("tracker.example.net"));
+    assert!(all.matches("sub.community.example.org"));
+    assert!(!all.matches("sub.tracker.example.net"));
+}
+
+#[test]
+fn hosts_import_rejects_remote_mappings_and_bad_or_empty_sources() {
+    for source in [
+        &b"192.0.2.1 ads.example.com\n"[..],
+        &b"127.0.0.1\n"[..],
+        &b"127.0.0.1 invalid..example\n"[..],
+        &b"# no block rules\n127.0.0.1 localhost\n"[..],
+    ] {
+        assert!(upstream::adaway_hosts(source).is_err());
+    }
+    assert!(upstream::adaway_hosts(&[0xff]).is_err());
+}
+
+#[test]
 fn country_sources_reject_mislabeled_families_and_invalid_identifiers() {
     for (path, data) in [
         ("country/cn/ipv4-aggregated.txt", "2001:db8::/32"),

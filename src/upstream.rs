@@ -101,6 +101,17 @@ pub fn sites(
     extra_cn: Document,
     metadata: Metadata,
 ) -> Result<Vec<u8>> {
+    sites_with_ads(files, extra_cn, Document::default(), metadata)
+}
+
+/// Imports hosts-format ad domains as exact names and adds them to the
+/// compatibility `category-ads-all` category without broadening their scope.
+pub fn sites_with_ads(
+    files: &BTreeMap<String, Vec<u8>>,
+    extra_cn: Document,
+    extra_ads: Document,
+    metadata: Metadata,
+) -> Result<Vec<u8>> {
     let mut raw = BTreeMap::<String, Raw>::new();
     let mut affiliations = Vec::new();
     for (path, bytes) in files {
@@ -191,9 +202,33 @@ pub fn sites(
     let cn = groups.entry("cn".into()).or_default();
     cn.document.suffixes.extend(extra_cn.suffixes);
     cn.document.domains.extend(extra_cn.domains);
+    if !extra_ads.is_empty() {
+        groups.insert(
+            "ads-adaway".into(),
+            Group {
+                document: extra_ads.clone(),
+                includes: vec![],
+            },
+        );
+        groups
+            .entry("category-ads-all".into())
+            .or_default()
+            .includes
+            .push("ads-adaway".into());
+    }
     let bytes = catalog::compile(Kind::Sites, metadata, groups)?;
     // Validate every source regex during conversion, so selected groups cannot fail later.
     let book = Catalog::decode(bytes.clone())?;
+    if !extra_ads.is_empty() {
+        let all_ads = RuleSet::from_document(book.document("category-ads-all")?)?;
+        if extra_ads
+            .domains
+            .iter()
+            .any(|domain| !all_ads.matches(domain))
+        {
+            return Err(Error::Invalid("combined ad category omits source domains"));
+        }
+    }
     for name in book.names() {
         let doc = book.document(name)?;
         if !doc.regexes.is_empty() {
@@ -206,6 +241,58 @@ pub fn sites(
     }
     Ok(bytes)
 }
+/// Converts a hosts file into exact-domain rules. Only loopback/unspecified
+/// sink addresses are accepted; routing hosts mappings are never imported.
+pub fn adaway_hosts(bytes: &[u8]) -> Result<Document> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Invalid("hosts source too large"));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::Invalid("hosts source encoding"))?;
+    let mut doc = Document::default();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let address = fields
+            .next()
+            .ok_or(Error::Invalid("invalid hosts source line"))?
+            .parse::<IpAddr>()
+            .map_err(|_| Error::Invalid("invalid hosts source address"))?;
+        if !address.is_loopback() && !address.is_unspecified() {
+            return Err(Error::Invalid("non-local hosts mapping"));
+        }
+        let mut had_hostname = false;
+        for host in fields {
+            had_hostname = true;
+            let host = domain(host)?;
+            if matches!(
+                host.as_str(),
+                "localhost"
+                    | "localhost.localdomain"
+                    | "broadcasthost"
+                    | "ip6-localhost"
+                    | "ip6-loopback"
+            ) {
+                continue;
+            }
+            doc.domains.push(host);
+            if doc.domains.len() > MAX_ENTRIES {
+                return Err(Error::Invalid("too many hosts source entries"));
+            }
+        }
+        if !had_hostname {
+            return Err(Error::Invalid("hosts source line has no hostname"));
+        }
+    }
+    if doc.domains.is_empty() {
+        return Err(Error::Invalid("empty hosts source"));
+    }
+    doc.normalize()?;
+    Ok(doc)
+}
+
 pub fn countries(files: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<String, Group>> {
     let mut groups = BTreeMap::<String, Group>::new();
     for (path, bytes) in files {

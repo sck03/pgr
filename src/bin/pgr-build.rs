@@ -60,7 +60,7 @@ fn main() -> Result<()> {
         Path::new(&args[3]),
     );
     let lock: Value = serde_json::from_slice(&std::fs::read(lock_path)?)?;
-    for key in ["sites", "countries", "asn", "cn"] {
+    for key in ["sites", "countries", "asn", "cn", "ads"] {
         checked(
             &root.join(format!("{key}.LICENSE")),
             field(&lock[key], "license_sha256")?,
@@ -91,12 +91,21 @@ fn main() -> Result<()> {
         Some("accelerated-domains.china.conf"),
         field(&lock["cn"]["files"][0], "sha256")?,
     )?;
-    let sites = upstream::sites(
+    let (ads, ads_origin) = input(
+        root,
+        &lock,
+        "ads",
+        "ads.txt",
+        Some("hosts.txt"),
+        field(&lock["ads"]["files"][0], "sha256")?,
+    )?;
+    let sites = upstream::sites_with_ads(
         &upstream::archive(&sites, "data/")?,
         import(&cn, Format::Dnsmasq)?,
+        upstream::adaway_hosts(&ads)?,
         Metadata {
             name: "sites".into(),
-            sources: vec![sites_origin, cn_origin],
+            sources: vec![sites_origin, cn_origin, ads_origin],
         },
     )?;
     let mut groups = upstream::countries(&upstream::archive(&countries, "country/")?)?;

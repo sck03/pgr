@@ -59,7 +59,7 @@ class VerifyTests(unittest.TestCase):
             url = f"https://raw.githubusercontent.com/{value['repo']}/{value['revision']}/{path}" if path else f"https://codeload.github.com/{value['repo']}/tar.gz/{value['revision']}"
             return {"url": url, "revision": value["revision"], "sha256": (entry or value)["sha256"], "license": value["license"]}
         cls.sources = {
-            "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", cls.lock["cn"]["files"][0])],
+            "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", cls.lock["cn"]["files"][0]), origin("ads", "hosts.txt", cls.lock["ads"]["files"][0])],
             "ip.pgr": [origin("countries")] + [origin("asn", f"as/{item['asn']}/aggregated.json", item) for item in cls.lock["asn"]["files"]],
         }
         cls.temporary = tempfile.TemporaryDirectory()

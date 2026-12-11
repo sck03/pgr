@@ -18,10 +18,11 @@ REPOS = {
     "countries": "ipverse/country-ip-blocks",
     "asn": "ipverse/as-ip-blocks",
     "cn": "felixonmars/dnsmasq-china-list",
+    "ads": "AdAway/adaway.github.io",
 }
 HOSTS = {"api.github.com", "raw.githubusercontent.com", "codeload.github.com"}
 ATTEMPTS = 3
-LICENSES = {"sites": "MIT", "countries": "CC0-1.0", "asn": "CC0-1.0", "cn": "WTFPL-2.0"}
+LICENSES = {"sites": "MIT", "countries": "CC0-1.0", "asn": "CC0-1.0", "cn": "WTFPL-2.0", "ads": "CC-BY-3.0"}
 
 
 def validate_lock(lock):
@@ -31,10 +32,14 @@ def validate_lock(lock):
         source = lock[key]
         if source["repo"] != repo or source["branch"] != "master":
             raise ValueError("unapproved repository/branch")
-        if source["license"] != LICENSES[key] or source.get("license_path", "LICENSE") != "LICENSE":
+        license_path = source.get("license_path", "LICENSE")
+        expected_license_path = "licenses/CC-BY-3.0.txt" if key == "ads" else "LICENSE"
+        if source["license"] != LICENSES[key] or license_path != expected_license_path:
             raise ValueError("unapproved source license")
         if not re.fullmatch(r"[0-9a-f]{40}", source["revision"]):
             raise ValueError("invalid immutable revision")
+        if key == "ads" and [(item["path"], item["format"]) for item in source["files"]] != [("hosts.txt", "hosts")]:
+            raise ValueError("unexpected AdAway source file")
         for value in [source["license_sha256"]] + ([source["sha256"]] if key in ("sites", "countries") else [f["sha256"] for f in source["files"]]):
             if not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise ValueError("invalid source digest")
@@ -93,6 +98,12 @@ def verified_write(path, data, expected=None):
     return digest
 
 
+def validate_ads_header(data):
+    header = data[:8192].decode("utf-8-sig", errors="strict").lower()
+    if "adaway default blocklist" not in header or "cc attribution 3.0" not in header:
+        raise ValueError("AdAway source header/license declaration changed")
+
+
 def fetch(lock_path, output, pinned=False):
     approved = json.loads(lock_path.read_text(encoding="utf-8-sig"))
     validate_lock(approved)
@@ -107,16 +118,23 @@ def fetch(lock_path, output, pinned=False):
         if not re.fullmatch(r"[0-9a-f]{40}", revision):
             raise ValueError("invalid immutable revision")
         base = f"https://raw.githubusercontent.com/{repo}/{revision}/"
-        license_data = download(base + "LICENSE", 32768)
+        if key == "ads":
+            license_data = (Path(__file__).resolve().parents[1] / source["license_path"]).read_bytes()
+        else:
+            license_data = download(base + source.get("license_path", "LICENSE"), 32768)
         verified_write(output / f"{key}.LICENSE", license_data, source["license_sha256"])
         if key in ("sites", "countries"):
             data = download(f"https://codeload.github.com/{repo}/tar.gz/{revision}", 32 * 1024 * 1024)
             source["sha256"] = verified_write(output / f"{key}.tar.gz", data, source["sha256"] if pinned else None)
-        elif key == "cn":
+        elif key in ("cn", "ads"):
             entry = source["files"][0]
             data = download(base + entry["path"], 8 * 1024 * 1024)
-            entry["sha256"] = verified_write(output / "cn.txt", data, entry["sha256"] if pinned else None)
-            source["license_revision"] = revision
+            if key == "ads":
+                validate_ads_header(data)
+            filename = "cn.txt" if key == "cn" else "ads.txt"
+            entry["sha256"] = verified_write(output / filename, data, entry["sha256"] if pinned else None)
+            if key == "cn":
+                source["license_revision"] = revision
         else:
             for entry in source["files"]:
                 asn = entry["asn"]

@@ -10,7 +10,7 @@ import tempfile
 
 PACKAGES = ("sites.pgr", "ip.pgr")
 REQUIRED = {
-    "sites.pgr": {"cn", "microsoft", "apple", "tencent", "icloud", "private", "category-ads-all"},
+    "sites.pgr": {"cn", "microsoft", "apple", "tencent", "icloud", "private", "category-ads-all", "ads-adaway"},
     "ip.pgr": {"cn", "us", "jp", "de", "apple", "microsoft", "tencent", "asn-714", "asn-8075", "asn-45090"},
 }
 LIMIT = 8 * 1024 * 1024
@@ -128,7 +128,7 @@ def check_sources(root, facts):
         return {"url": prefix + path if path else f"https://codeload.github.com/{source['repo']}/tar.gz/{source['revision']}",
                 "revision": source["revision"], "sha256": (entry or source)["sha256"], "license": source["license"]}
     expected = {
-        "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", lock["cn"]["files"][0])],
+        "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", lock["cn"]["files"][0]), origin("ads", "hosts.txt", lock["ads"]["files"][0])],
         "ip.pgr": [origin("countries")] + [origin("asn", f"as/{entry['asn']}/aggregated.json", entry) for entry in lock["asn"]["files"]],
     }
     for filename in PACKAGES:

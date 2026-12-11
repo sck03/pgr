@@ -41,7 +41,7 @@ class FetchTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     fetch.verified_write(path, b"new")
             self.assertEqual(path.read_bytes(), b"old")
-            self.assertEqual(list(Path(root).iterdir()), [path])
+            self.assertEqual([item.name for item in Path(root).iterdir()], ["data"])
 
     def test_transient_download_retries_are_bounded_and_success_can_recover(self):
         for recover in (False, True):
@@ -77,6 +77,18 @@ class FetchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "ASN mapping"):
                     fetch.fetch(path, Path(root) / "out")
                 download.assert_not_called()
+
+    def test_adaway_source_and_license_declaration_are_pinned(self):
+        lock = json.loads(Path("sources/sources.lock.json").read_bytes())
+        fetch.validate_lock(lock)
+        lock["ads"]["files"][0]["path"] = "unreviewed.txt"
+        with self.assertRaisesRegex(ValueError, "AdAway source file"):
+            fetch.validate_lock(lock)
+        fetch.validate_ads_header(
+            b"# AdAway default blocklist\n# License: CC Attribution 3.0\n"
+        )
+        with self.assertRaisesRegex(ValueError, "header/license"):
+            fetch.validate_ads_header(b"# changed list\n# License: unknown\n")
 
     def test_credentials_are_only_sent_to_the_github_api(self):
         for host in fetch.HOSTS:
