@@ -118,17 +118,20 @@ def check_coverage(facts, previous=None):
                         raise ValueError(f"{filename}/{name}: lost all {kind} records; review upstream")
 
 
-def check_sources(root, facts):
+def check_sources(root, facts, legacy=False):
     import fetch
     lock = load_json(root / "sources.lock.json")
-    fetch.validate_lock(lock)
+    fetch.validate_lock(lock, allow_pre_ads=legacy)
     def origin(key, path=None, entry=None):
         source = lock[key]
         prefix = f"https://raw.githubusercontent.com/{source['repo']}/{source['revision']}/"
         return {"url": prefix + path if path else f"https://codeload.github.com/{source['repo']}/tar.gz/{source['revision']}",
                 "revision": source["revision"], "sha256": (entry or source)["sha256"], "license": source["license"]}
+    site_sources = [origin("sites"), origin("cn", "accelerated-domains.china.conf", lock["cn"]["files"][0])]
+    if "ads" in lock:
+        site_sources.append(origin("ads", "hosts.txt", lock["ads"]["files"][0]))
     expected = {
-        "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", lock["cn"]["files"][0]), origin("ads", "hosts.txt", lock["ads"]["files"][0])],
+        "sites.pgr": site_sources,
         "ip.pgr": [origin("countries")] + [origin("asn", f"as/{entry['asn']}/aggregated.json", entry) for entry in lock["asn"]["files"]],
     }
     for filename in PACKAGES:
@@ -147,7 +150,7 @@ def read_release(root, inspector, legacy=False):
     expected = "".join(f"{facts[name]['sha256']}  {name}\n" for name in PACKAGES)
     if text != expected:
         raise ValueError("SHA256SUMS disagrees with decoded packages")
-    check_sources(root, facts)
+    check_sources(root, facts, legacy=legacy)
     return facts
 
 

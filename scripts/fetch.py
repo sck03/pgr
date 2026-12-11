@@ -25,10 +25,13 @@ ATTEMPTS = 3
 LICENSES = {"sites": "MIT", "countries": "CC0-1.0", "asn": "CC0-1.0", "cn": "WTFPL-2.0", "ads": "CC-BY-3.0"}
 
 
-def validate_lock(lock):
-    if set(lock) != set(REPOS):
+def validate_lock(lock, allow_pre_ads=False):
+    keys = set(lock)
+    legacy_keys = set(REPOS) - {"ads"}
+    if keys != set(REPOS) and not (allow_pre_ads and keys == legacy_keys):
         raise ValueError("unexpected source set")
-    for key, repo in REPOS.items():
+    for key in sorted(keys):
+        repo = REPOS[key]
         source = lock[key]
         if source["repo"] != repo or source["branch"] != "master":
             raise ValueError("unapproved repository/branch")

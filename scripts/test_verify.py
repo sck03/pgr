@@ -32,14 +32,17 @@ def domain_document():
     return wire(b"PGR1\x00\x01\x00\x01", [2, 1, len(body)], b"{}" + body)
 
 
-def catalog(kind, sources, lost_ipv6=False):
+def catalog(kind, sources, lost_ipv6=False, pre_ads=False):
     filename = "sites.pgr" if kind == 1 else "ip.pgr"
-    names = set(verify.REQUIRED[filename]) | {f"fixture{n:04}" for n in range(1000 if kind == 1 else 200)}
+    required = set(verify.REQUIRED[filename])
+    if pre_ads and filename == "sites.pgr":
+        required.discard("ads-adaway")
+    names = required | {f"fixture{n:04}" for n in range(1000 if kind == 1 else 200)}
     names.add("empty@attribute")
     entries, payload = [], bytearray()
     for name in sorted(names):
         body = b""
-        if name in verify.REQUIRED[filename]:
+        if name in required:
             body = domain_document() if kind == 1 else ip_document(not (lost_ipv6 and name == "jp"))
         entries.append({"name": name, "offset": len(payload), "length": len(body), "includes": []})
         payload.extend(body)
@@ -62,6 +65,10 @@ class VerifyTests(unittest.TestCase):
             "sites.pgr": [origin("sites"), origin("cn", "accelerated-domains.china.conf", cls.lock["cn"]["files"][0]), origin("ads", "hosts.txt", cls.lock["ads"]["files"][0])],
             "ip.pgr": [origin("countries")] + [origin("asn", f"as/{item['asn']}/aggregated.json", item) for item in cls.lock["asn"]["files"]],
         }
+        cls.pre_ads_sources = copy.deepcopy(cls.sources)
+        cls.pre_ads_sources["sites.pgr"].pop()
+        cls.pre_ads_lock = copy.deepcopy(cls.lock)
+        cls.pre_ads_lock.pop("ads")
         cls.temporary = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temporary.name)
         cls.baseline = cls.root / "baseline"
@@ -72,11 +79,12 @@ class VerifyTests(unittest.TestCase):
         cls.temporary.cleanup()
 
     @classmethod
-    def make_release(cls, path, legacy=False, lost_ipv6=False):
+    def make_release(cls, path, legacy=False, lost_ipv6=False, pre_ads=False):
         path.mkdir()
         facts = {}
+        sources = cls.pre_ads_sources if pre_ads else cls.sources
         for kind, filename in enumerate(verify.PACKAGES, 1):
-            (path / filename).write_bytes(catalog(kind, cls.sources[filename], lost_ipv6))
+            (path / filename).write_bytes(catalog(kind, sources[filename], lost_ipv6, pre_ads))
             facts[filename] = verify.inspect_package(path / filename, cls.inspector)
         manifest = {"schema": 1, "format": "PGC1/PGR1", "packages": copy.deepcopy(facts)}
         if legacy:
@@ -89,7 +97,8 @@ class VerifyTests(unittest.TestCase):
             (path / "verification.json").write_bytes(report)
             manifest["verification"] = {"schema": 1, "file": "verification.json", "bytes": len(report), "sha256": hashlib.sha256(report).hexdigest()}
         (path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        (path / "sources.lock.json").write_text(json.dumps(cls.lock), encoding="utf-8")
+        lock = cls.pre_ads_lock if pre_ads else cls.lock
+        (path / "sources.lock.json").write_text(json.dumps(lock), encoding="utf-8")
         (path / "SHA256SUMS").write_bytes("".join(f"{facts[n]['sha256']}  {n}\n" for n in verify.PACKAGES).encode())
         return facts
 
@@ -105,6 +114,14 @@ class VerifyTests(unittest.TestCase):
         self.assertGreater(facts["ip.pgr"]["entries_by_category"]["jp"], self.facts["ip.pgr"]["entries_by_category"]["jp"] * 0.8)
         with self.assertRaisesRegex(ValueError, "jp: lost all ipv6"):
             verify.verify(new, previous=old, inspector=self.inspector)
+
+    def test_pre_adaway_release_is_valid_as_previous_but_not_as_current(self):
+        old = self.root / "pre-adaway"
+        self.make_release(old, legacy=True, pre_ads=True)
+        old_facts = verify.read_release(old, self.inspector, legacy=True)
+        with self.assertRaisesRegex(ValueError, "unexpected source set"):
+            verify.check_sources(old, old_facts)
+        verify.verify(self.baseline, previous=old, inspector=self.inspector)
 
     def test_each_manifest_fact_must_match_the_decoder(self):
         for field in ("sha256", "bytes", "categories", "entries_by_category", "sources", "kind"):
